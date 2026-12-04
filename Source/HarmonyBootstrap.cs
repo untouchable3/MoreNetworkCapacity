@@ -53,6 +53,7 @@ namespace MoreNetworkCapacity
         private static void RollBack()
         {
             PatchState.MarkDisabled();
+            StartupTimingPatch.Cancel();
             SaveListMetadataRefresh.Reset();
             NetManagerCustomizer.CancelDeferredLoopLimitActivation();
             try

@@ -46,9 +46,18 @@ namespace MoreNetworkCapacity
             tabs.tabPages = pages;
             diagnostics = AddTab("Diagnostics");
             compatibility = AddTab("Compatibility");
-            tabs.selectedIndex = 0;
-            tabs.eventSelectedIndexChanged += delegate { ShowPage(); };
+            SelectInitialPage();
+            pages.eventSelectedIndexChanged += delegate { ShowPage(); };
             ShowPage();
+        }
+
+        private void SelectInitialPage()
+        {
+            // Both native controls start at index 0. Selecting 0 again does
+            // not hide the other page that AddTab created as visible.
+            tabs.selectedIndex = -1;
+            pages.selectedIndex = -1;
+            tabs.selectedIndex = 0;
         }
 
         private UIButton AddTab(string name)
@@ -75,10 +84,10 @@ namespace MoreNetworkCapacity
 
         private void ShowPage()
         {
-            if (compatibility == null || tabs.selectedIndex < 0) return;
+            if (compatibility == null || pages.selectedIndex < 0) return;
             diagnostics.text = UiLanguage.T("故障排查", "Diagnostics");
             compatibility.text = UiLanguage.T("兼容状态", "Compatibility");
-            int index = tabs.selectedIndex;
+            int index = pages.selectedIndex;
             UIPanel tabPage = (UIPanel)pages.components[index];
             if (bodies[index] != null)
             {
@@ -90,7 +99,7 @@ namespace MoreNetworkCapacity
             page.relativePosition = Vector3.zero;
             page.eventSizeChanged += delegate(UIComponent sender, Vector2 size)
             {
-                if (sender == bodies[index] && tabs.selectedIndex == index)
+                if (sender == bodies[index] && pages.selectedIndex == index)
                     pages.height = Mathf.Max(80, size.y + 12);
             };
 

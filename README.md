@@ -1,10 +1,14 @@
-# More Network Capacity (MNC) 1.3.1
+# More Network Capacity (MNC) 1.3.2
 
 [简体中文](README.zh-CN.md) · [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3814019901) · [Report an issue](https://github.com/untouchable3/MoreNetworkCapacity/issues)
 
 More Network Capacity raises the network node and segment limits in Cities: Skylines. It also adapts save handling, rendering, simulation, and supported third-party mods to the expanded network. [Harmony](https://steamcommunity.com/sharedfiles/filedetails/?id=2040656402) is required.
 
 **Back up your city before enabling MNC.** Keep MNC enabled when loading a city that uses the expanded network. On some saves, the simulation can take more than ten minutes to start after loading.
+
+## What's new in 1.3.2
+
+Fixed a possible out-of-bounds error in service coverage calculations when relocating buildings (Issue #4), utility queue capacity when loading expanded saves, and high-ID road segment validation for road maintenance trucks, snowplows, and water trucks. Also fixed the Export Diagnostic Bundle button sometimes being unresponsive when Settings first opens.
 
 ## What's new in 1.3.1
 

@@ -6,6 +6,8 @@ namespace MoreNetworkCapacity
 {
     internal static class NetManagerCustomizer
     {
+        private const BindingFlags InstanceFields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
         private static bool _loopLimitActivationPending;
 
         internal static bool LoopLimitActivationPending
@@ -35,25 +37,25 @@ namespace MoreNetworkCapacity
             typeof(NetManager).GetField("m_segmentsUpdated");
 
         private static readonly FieldInfo CoverageNodesField =
-            typeof(CoverageManager).GetField("m_nodes");
+            typeof(CoverageManager).GetField("m_nodes", InstanceFields);
 
         private static readonly FieldInfo CoverageDistancesField =
-            typeof(CoverageManager).GetField("m_distances");
+            typeof(CoverageManager).GetField("m_distances", InstanceFields);
 
         private static readonly FieldInfo ElectricityNodeGroupsField =
             typeof(ElectricityManager).GetField("m_nodeGroups");
 
         private static readonly FieldInfo ElectricityPulseUnitsField =
-            typeof(ElectricityManager).GetField("m_pulseUnits");
+            typeof(ElectricityManager).GetField("m_pulseUnits", InstanceFields);
 
         private static readonly FieldInfo WaterWaterPulseUnitsField =
-            typeof(WaterManager).GetField("m_waterPulseUnits");
+            typeof(WaterManager).GetField("m_waterPulseUnits", InstanceFields);
 
         private static readonly FieldInfo WaterSewagePulseUnitsField =
-            typeof(WaterManager).GetField("m_sewagePulseUnits");
+            typeof(WaterManager).GetField("m_sewagePulseUnits", InstanceFields);
 
         private static readonly FieldInfo WaterHeatingPulseUnitsField =
-            typeof(WaterManager).GetField("m_heatingPulseUnits");
+            typeof(WaterManager).GetField("m_heatingPulseUnits", InstanceFields);
 
         private static readonly FieldInfo WaterNodeDataField =
             typeof(WaterManager).GetField("m_nodeData");
@@ -777,7 +779,7 @@ namespace MoreNetworkCapacity
                 Singleton<CoverageManager>.instance,
                 CoverageDistancesField,
                 nodeCapacity);
-            ResizeNodeIndexedArray(
+            ResizePulseQueuePreserving(
                 Singleton<ElectricityManager>.instance,
                 ElectricityPulseUnitsField,
                 nodeCapacity);
@@ -785,15 +787,15 @@ namespace MoreNetworkCapacity
                 Singleton<ElectricityManager>.instance,
                 ElectricityNodeGroupsField,
                 nodeCapacity);
-            ResizeNodeIndexedArray(
+            ResizePulseQueuePreserving(
                 Singleton<WaterManager>.instance,
                 WaterWaterPulseUnitsField,
                 nodeCapacity);
-            ResizeNodeIndexedArray(
+            ResizePulseQueuePreserving(
                 Singleton<WaterManager>.instance,
                 WaterSewagePulseUnitsField,
                 nodeCapacity);
-            ResizeNodeIndexedArray(
+            ResizePulseQueuePreserving(
                 Singleton<WaterManager>.instance,
                 WaterHeatingPulseUnitsField,
                 nodeCapacity);
@@ -801,6 +803,67 @@ namespace MoreNetworkCapacity
                 Singleton<WaterManager>.instance,
                 WaterNodeDataField,
                 nodeCapacity);
+        }
+
+        // Preserve logical FIFO order when the ring modulus changes.
+        private static void ResizePulseQueuePreserving(object manager, FieldInfo field, int capacity)
+        {
+            if (manager == null || field == null || capacity <= 0)
+                return;
+            Array previous = field.GetValue(manager) as Array;
+            if (previous == null || previous.Length == 0)
+            {
+                ResetPulseQueue(manager, field, capacity);
+                return;
+            }
+            if (previous.Length >= capacity)
+                return;
+            FieldInfo start = GetPulseCursor(field, "Start");
+            FieldInfo end = GetPulseCursor(field, "End");
+            int first = Convert.ToInt32(start.GetValue(manager));
+            int next = Convert.ToInt32(end.GetValue(manager));
+            if (first < 0 || first >= previous.Length || next < 0 || next >= previous.Length)
+            {
+                Logging.Warning("Could not preserve invalid pulse queue " + field.Name);
+                return;
+            }
+            Array replacement = Array.CreateInstance(field.FieldType.GetElementType(), capacity);
+            int count;
+            if (first <= next)
+            {
+                count = next - first;
+                Array.Copy(previous, first, replacement, 0, count);
+            }
+            else
+            {
+                int tail = previous.Length - first;
+                Array.Copy(previous, first, replacement, 0, tail);
+                Array.Copy(previous, 0, replacement, tail, next);
+                count = tail + next;
+            }
+            field.SetValue(manager, replacement);
+            SetPulseCursor(manager, start, 0);
+            SetPulseCursor(manager, end, count);
+        }
+
+        private static FieldInfo GetPulseCursor(FieldInfo units, string suffix)
+        {
+            return units.DeclaringType.GetField(
+                units.Name.Substring(0, units.Name.Length - 1) + suffix, InstanceFields);
+        }
+
+        private static void SetPulseCursor(object manager, FieldInfo cursor, int value)
+        {
+            cursor.SetValue(manager, Convert.ChangeType(value, cursor.FieldType));
+        }
+
+        private static void ResetPulseQueue(object manager, FieldInfo field, int capacity)
+        {
+            if (manager == null || field == null || capacity <= 0)
+                return;
+            ResetNodeIndexedArray(manager, field, capacity);
+            SetPulseCursor(manager, GetPulseCursor(field, "Start"), 0);
+            SetPulseCursor(manager, GetPulseCursor(field, "End"), 0);
         }
 
         private static ulong[] ResizeArray(ulong[] source, int length)
@@ -873,7 +936,7 @@ namespace MoreNetworkCapacity
                 Singleton<CoverageManager>.instance,
                 CoverageDistancesField,
                 nodeCapacity);
-            ResetNodeIndexedArray(
+            ResetPulseQueue(
                 Singleton<ElectricityManager>.instance,
                 ElectricityPulseUnitsField,
                 nodeCapacity);
@@ -881,15 +944,15 @@ namespace MoreNetworkCapacity
                 Singleton<ElectricityManager>.instance,
                 ElectricityNodeGroupsField,
                 nodeCapacity);
-            ResetNodeIndexedArray(
+            ResetPulseQueue(
                 Singleton<WaterManager>.instance,
                 WaterWaterPulseUnitsField,
                 nodeCapacity);
-            ResetNodeIndexedArray(
+            ResetPulseQueue(
                 Singleton<WaterManager>.instance,
                 WaterSewagePulseUnitsField,
                 nodeCapacity);
-            ResetNodeIndexedArray(
+            ResetPulseQueue(
                 Singleton<WaterManager>.instance,
                 WaterHeatingPulseUnitsField,
                 nodeCapacity);

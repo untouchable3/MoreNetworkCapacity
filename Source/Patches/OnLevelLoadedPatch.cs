@@ -10,16 +10,19 @@ namespace MoreNetworkCapacity.Patches
         [HarmonyPriority(Priority.First)]
         private static void Prefix()
         {
+            StartupTimingPatch.MarkLevelCallbacks();
             LoadStageJournal.Record("load: before level-loaded callbacks");
         }
 
         private static void Postfix()
         {
+            StartupTimingPatch.MarkFinalizationStart();
             LoadStageJournal.Record("load: before MNC level-loaded finalization");
             NetManager manager = Singleton<NetManager>.instance;
             bool expandedSave = Metadata.IsExpandedSave();
             if (!NetManagerCustomizer.IsGameplayMode())
             {
+                StartupTimingPatch.Cancel();
                 NetManagerCustomizer.CancelDeferredLoopLimitActivation();
                 Metadata.ClearExpandedSave();
                 NetManagerDeserializeState.ResetLoadingExpanded();
@@ -29,6 +32,7 @@ namespace MoreNetworkCapacity.Patches
 
             if (!NetManagerCustomizer.IsExpanded(manager))
             {
+                StartupTimingPatch.Cancel();
                 NetManagerCustomizer.CancelDeferredLoopLimitActivation();
                 Logging.Error(
                     "Network arrays were not expanded during deserialization. "
@@ -95,6 +99,7 @@ namespace MoreNetworkCapacity.Patches
             Logging.Info(
                 "Network load completed with expanded arrays.");
             LoadStageJournal.Record("load: MNC finalization completed; no steady-simulation checkpoints");
+            StartupTimingPatch.MarkFinalizationComplete();
         }
     }
 }

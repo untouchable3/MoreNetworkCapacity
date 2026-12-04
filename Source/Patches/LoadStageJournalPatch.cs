@@ -12,6 +12,7 @@ namespace MoreNetworkCapacity.Patches
         [HarmonyPriority(Priority.First)]
         private static void Prefix()
         {
+            StartupTimingPatch.BeginLoad();
             LoadStageJournal.Record("load requested: before LoadingManager.LoadLevel");
         }
     }
