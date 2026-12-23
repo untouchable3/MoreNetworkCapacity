@@ -1,10 +1,14 @@
-# More Network Capacity（MNC）1.3.2
+# More Network Capacity（MNC）1.3.3
 
 [English](README.md) · [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3814019901) · [报告问题](https://github.com/untouchable3/MoreNetworkCapacity/issues)
 
 More Network Capacity 提高《城市：天际线》一代的路网节点和路段上限，并适配扩容后的存档读写、渲染、模拟和第三方模组。运行需要 [Harmony](https://steamcommunity.com/sharedfiles/filedetails/?id=2040656402)。
 
 **启用前请备份城市存档。** 已使用扩展路网的城市需要保持 MNC 启用再加载。部分存档读档后可能需要十分钟以上才开始模拟。
+
+## 1.3.3 更新
+
+改善与 Adaptive Networks Remain（ANR）的兼容性（Issue #5）。修复 Release 版缺少调试类型时的重复兼容检查，以及扩容存档中原版容量的 ANR 数据可能导致的读档反序列化错误。
 
 ## 1.3.2 更新
 

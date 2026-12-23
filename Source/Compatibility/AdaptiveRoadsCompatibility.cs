@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Reflection.Emit;
 using ColossalFramework;
@@ -19,6 +20,9 @@ namespace MoreNetworkCapacity.Compatibility
         private static object _preparedInstance;
         private static bool _createHookInstalled;
         private static bool _deserializeHookInstalled;
+        private static bool _deserializeEntryHookInstalled;
+        [ThreadStatic]
+        private static bool? _deserializeExpansion;
         private static bool _lifeCycleLoadHookInstalled;
         private static bool _asymPavementColorPrefixPatched;
         private static bool _waitingLogged;
@@ -62,6 +66,8 @@ namespace MoreNetworkCapacity.Compatibility
             _preparedInstance = null;
             _createHookInstalled = false;
             _deserializeHookInstalled = false;
+            _deserializeEntryHookInstalled = false;
+            _deserializeExpansion = null;
             _lifeCycleLoadHookInstalled = false;
             _asymPavementColorPrefixPatched = false;
             _waitingLogged = false;
@@ -162,7 +168,8 @@ namespace MoreNetworkCapacity.Compatibility
                 Logging.Info("AdaptiveRoads compatibility pass completed.");
             }
             if (_runtimePatchesReady && _createHookInstalled
-                && _deserializeHookInstalled && _lifeCycleLoadHookInstalled
+                && _deserializeHookInstalled && _deserializeEntryHookInstalled
+                && _lifeCycleLoadHookInstalled
                 && _asymPavementColorPrefixPatched
                 && ReferenceEquals(_preparedInstance, instance))
             {
@@ -428,10 +435,7 @@ namespace MoreNetworkCapacity.Compatibility
             PatchMethod(harmony, ThirdPartyCapacityCompatibility.FindType(
                 assembly, "AdaptiveRoads.Data.NetworkExtensions.LaneTransition", ModName),
                 "GenerateRenderData", 2, "TrackNodeColorsTranspiler");
-            foreach (string name in new[] { "PWSelector", "PWModifier" })
-                PatchMethod(harmony, ThirdPartyCapacityCompatibility.FindType(
-                    assembly, "AdaptiveRoads.UI.Debug." + name, ModName),
-                    "Refresh", Type.EmptyTypes, "RefreshSegmentsTranspiler");
+            PatchOptionalDebugTools(harmony, assembly);
 
             if (PatchedMethods.Count == 0)
             {
@@ -449,6 +453,17 @@ namespace MoreNetworkCapacity.Compatibility
                     + " AdaptiveRoads runtime capacity methods.");
             }
             _runtimePatchesReady = !_runtimePatchPassFailed && PatchedMethods.Count != 0;
+        }
+
+        private static void PatchOptionalDebugTools(Harmony harmony, Assembly assembly)
+        {
+            foreach (string name in new[] { "PWSelector", "PWModifier" })
+            {
+                Type debugType = assembly.GetType("AdaptiveRoads.UI.Debug." + name, false);
+                if (debugType != null)
+                    PatchMethod(harmony, debugType, "Refresh", Type.EmptyTypes,
+                        "RefreshSegmentsTranspiler");
+            }
         }
 
         private static void EnsureAsymPavementColorPrefix(
@@ -611,12 +626,8 @@ namespace MoreNetworkCapacity.Compatibility
             }
             RetryGate.Request();
 
-            // Expanded saves contain one AdaptiveRoads record for every high
-            // id, so their arrays must be large before DeserializeImp runs.
-            // Vanilla saves use the opposite order: reading them into an
-            // expanded array makes the reader consume bytes that do not
-            // exist, so expansion is deferred until after DeserializeImp.
-            if (Metadata.IsExpandedSave())
+            // The AR blob can have a different layout from the network save.
+            if (_deserializeExpansion ?? Metadata.IsExpandedSave())
             {
                 PrepareInstance(__result.GetType(), __result);
             }
@@ -626,7 +637,7 @@ namespace MoreNetworkCapacity.Compatibility
             Harmony harmony,
             Type managerType)
         {
-            if (harmony == null || _deserializeHookInstalled)
+            if (harmony == null || (_deserializeHookInstalled && _deserializeEntryHookInstalled))
             {
                 return;
             }
@@ -669,16 +680,29 @@ namespace MoreNetworkCapacity.Compatibility
                     return;
                 }
 
-                harmony.Patch(
-                    deserialize,
-                    null,
-                    new HarmonyMethod(postfix),
-                    null,
-                    null);
-                _deserializeHookInstalled = true;
+                if (!_deserializeHookInstalled)
+                {
+                    harmony.Patch(deserialize, null, new HarmonyMethod(postfix), null, null);
+                    _deserializeHookInstalled = true;
+                }
+
+                MethodInfo entry = managerType.GetMethod("Deserialize",
+                    BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+                    null, new Type[] { deserialize.GetParameters()[0].ParameterType }, null);
+                if (entry == null)
+                {
+                    Logging.Warning("Could not install the AdaptiveRoads Deserialize entry hook.");
+                    return;
+                }
+                MethodInfo prefix = typeof(AdaptiveRoadsCompatibility).GetMethod(
+                    "DeserializePrefix", BindingFlags.Static | BindingFlags.NonPublic);
+                MethodInfo finalizer = typeof(AdaptiveRoadsCompatibility).GetMethod(
+                    "DeserializeFinalizer", BindingFlags.Static | BindingFlags.NonPublic);
+                harmony.Patch(entry, new HarmonyMethod(prefix), null, null,
+                    new HarmonyMethod(finalizer));
+                _deserializeEntryHookInstalled = true;
                 Logging.Info(
-                    "Installed AdaptiveRoads DeserializeImp postfix for "
-                    + "vanilla-save buffer expansion.");
+                    "Installed AdaptiveRoads deserialization layout and expansion hooks.");
             }
             catch (Exception exception)
             {
@@ -687,6 +711,106 @@ namespace MoreNetworkCapacity.Compatibility
                     + "hook: "
                     + exception);
             }
+        }
+
+        private static void DeserializePrefix(object __0, out bool? __state)
+        {
+            __state = _deserializeExpansion;
+            _deserializeExpansion = null;
+            if (__0 == null)
+                return;
+
+            bool expanded;
+            if (TryDetectSerializedLayout(__0, out expanded))
+            {
+                _deserializeExpansion = expanded;
+                Logging.Info("AdaptiveRoads serialized layout: " + (expanded ? "expanded." : "vanilla."));
+            }
+            else
+            {
+                Logging.Warning("Could not uniquely identify AdaptiveRoads serialized layout; using network save metadata.");
+            }
+        }
+
+        private static void DeserializeFinalizer(bool? __state)
+        {
+            _deserializeExpansion = __state;
+        }
+
+        private static bool TryDetectSerializedLayout(object serializer, out bool expanded)
+        {
+            expanded = false;
+            Type type = serializer.GetType();
+            FieldInfo streamField = type.GetField("Stream");
+            FieldInfo versionField = type.GetField("Version");
+            if (streamField == null || versionField == null)
+                return false;
+            MemoryStream stream = streamField.GetValue(serializer) as MemoryStream;
+            Version version = versionField.GetValue(serializer) as Version;
+            if (stream == null || version == null || !stream.CanSeek)
+                return false;
+
+            long start = stream.Position;
+            try
+            {
+                bool vanilla = MatchesSerializedLayout(stream, start, version,
+                    Capacity.VanillaNodeCapacity, Capacity.VanillaSegmentCapacity);
+                expanded = MatchesSerializedLayout(stream, start, version,
+                    Capacity.ExpandedNodeCapacity, Capacity.ExpandedSegmentCapacity);
+                return vanilla != expanded;
+            }
+            finally
+            {
+                stream.Position = start;
+            }
+        }
+
+        private static bool MatchesSerializedLayout(MemoryStream stream, long start,
+            Version version, int nodes, int segments)
+        {
+            int segmentEndBytes = version >= new Version(3, 10, 0) ? 8 : 4;
+            long laneOffset = start + nodes * 4L + segments * (4L + 2L * segmentEndBytes);
+            if (laneOffset > stream.Length - 4)
+                return false;
+            stream.Position = laneOffset;
+
+            // Lane records are sparse, written in ascending ID order, with
+            // an unsigned count followed by (ID, flags) pairs.
+            const uint laneCapacity = 262144;
+            uint lanes = ReadSerializedUInt32(stream);
+            if (lanes >= laneCapacity || lanes > (stream.Length - stream.Position) / 8)
+                return false;
+            uint previous = 0;
+            for (uint i = 0; i < lanes; ++i)
+            {
+                uint id = ReadSerializedUInt32(stream);
+                if (id >= laneCapacity || (i != 0 && id <= previous))
+                    return false;
+                previous = id;
+                stream.Position += 4;
+            }
+
+            // Since 3.8 each segment ends with two length-prefixed int arrays.
+            if (version >= new Version(3, 8))
+            {
+                for (int i = 0; i < segments * 2; ++i)
+                {
+                    if (stream.Length - stream.Position < 4)
+                        return false;
+                    int count = unchecked((int)ReadSerializedUInt32(stream));
+                    if (count < -1 || count > (stream.Length - stream.Position) / 4)
+                        return false;
+                    if (count > 0)
+                        stream.Position += count * 4L;
+                }
+            }
+            return stream.Position == stream.Length;
+        }
+
+        private static uint ReadSerializedUInt32(MemoryStream stream)
+        {
+            return ((uint)stream.ReadByte() << 24) | ((uint)stream.ReadByte() << 16)
+                | ((uint)stream.ReadByte() << 8) | (uint)stream.ReadByte();
         }
 
         private static void EnsureLifeCycleLoadHook(
@@ -762,7 +886,7 @@ namespace MoreNetworkCapacity.Compatibility
         private static void DeserializeImpPostfix(object __instance)
         {
             RetryGate.Request();
-            if (__instance == null || Metadata.IsExpandedSave())
+            if (__instance == null)
             {
                 return;
             }
